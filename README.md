@@ -1,5 +1,7 @@
 # Brick Blitz
 
+[Play in your browser](https://wolfeusmishra.github.io/brick-blitz/) · [Free use and proprietary license](LICENSE)
+
 A six-stage arcade game by **Wolfeus LakeHouse**.
 
 Download `index.html` and open it in a browser to play offline. The game is self-contained. To play online, serve the same file from a web server.
