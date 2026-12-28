@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10102a">
+<meta name="author" content="Wolfeus LakeHouse">
+<title>Brick Blitz Wide | Wolfeus LakeHouse</title>
+<style>
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse, #33235a, #09081a 75%);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  color: #eee9ff;
+  font: bold 14px monospace;
+}
+main {
+  width: min(100vw, 66.666vh, 640px);
+  width: min(100vw, 66.666dvh, 640px);
+  position: relative;
+  aspect-ratio: 16/9;
+  container-type: inline-size;
+  box-shadow: 0 0 0 1px #513a75, 0 15px 70px #0009;
+  touch-action: none;
+}
+canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated }
+button {
+  color: #eee9ff;
+  background: #242047;
+  border: 1px solid #6e619c;
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:hover, button:focus-visible { outline: 2px solid white; outline-offset: 2px }
+#pause { position: absolute; top: 3%; right: 4%; width: 10%; height: 7%; font-size: 4cqw }
+#menu { position: absolute; top: 66%; width: 100%; text-align: center; font-size: 3.5cqw }
+#play {
+  display: block;
+  width: 58%;
+  margin: 0 auto 5%;
+  padding: 3.4% 0;
+  border: 0;
+  font-size: 5.2cqw;
+  letter-spacing: .07em;
+  color: #21132e;
+  background: #ffcc56;
+  box-shadow: 0 1.2cqw #c35c45, 0 2cqw #08091a;
+}
+#hint { color: #b5a8ce; margin-top: 2%; font-size: 3.1cqw }
+footer { position: absolute; width: 100%; text-align: center; bottom: 4%; font-size: 3.1cqw; color: #b5a8ce; letter-spacing: .1em }
+footer a { color: #edf3ff; display: inline-block; padding: .65em .35em; margin: -.65em -.35em; text-underline-offset: .22em; touch-action: manipulation }
+footer a:hover, footer a:focus-visible { color: #ffda61 }
+</style>
+</head>
+<body>
+<main>
+  <canvas width="960" height="540" aria-label="Brick Blitz. Move the paddle to bounce the ball and clear six stages."></canvas>
+  <button id="pause" aria-label="Pause" hidden>Ⅱ</button>
+  <section id="menu">
+    <button id="play">▶ PLAY</button>
+    <div>← → / A D OR DRAG</div>
+    <div id="hint">AUTO LAUNCH · P TO PAUSE</div>
+  </section>
+  <footer><a href="https://wolfeusmishra.github.io/apps/#games">← ALL GAMES</a> · WOLFEUS LAKEHOUSE</footer>
+</main>
+<script type="module">
+const canvas = document.querySelector('canvas')
+const ctx = canvas.getContext('2d')
+const menu = document.querySelector('#menu')
+const pauseButton = document.querySelector('#pause')
+const playButton = document.querySelector('#play')
+const footer = document.querySelector('footer')
+const white = '#fff8e9', gold = '#ffcc56', pink = '#ff578d', aqua = '#5effef'
+const lavender = '#bea7f7', dark = '#100e26'
+const palette = ['#ff547e','#ff8953',gold,'#5be5c0','#55afff','#ac7dff']
+const powerColors = {W:aqua, M:pink, S:gold}
+const levels = [
+  ['########','#W####M#','########','##S#####','########'],
+  ['...##...','..####..','.W####M.','###XX###','.######.','..#S##..','...##...'],
+  ['XX####XX','##.MM.##','##.##.##','##.##.##','##.##.##','W#....#S','########'],
+  ['#..XX..#','##.##.##','W######M','.######.','..XXXX..','.##SS##.','##....##'],
+  ['##X##X##','##.##.##','XX.##.XX','##.MM.##','W#.##.#W','##.##.##','XX.S#.XX'],
+  ['XXXXXXXX','#W####M#','##XXXX##','##.##.##','XX.##.XX','##S##W##','########','M######S']
+]
+const clamp = (v,lo,hi)=>Math.max(lo,Math.min(hi,v))
+const digits = v=>String(v).padStart(5,'0')
+const scoreKey = 'brick-blitz.best'
+let best = 0
+try { best = Number(localStorage.getItem(scoreKey)) || 0 } catch {}
+let mode = 'title', stage, lives, score, paddle, bricks, balls, powerups, particles
+let shield, wideTime, launchTime, hitCount, pointer = null, clock = 0
+const keys = new Set()
+const paddleY = 466, radius = 5, ceiling = 64
+function setMode(next) {
+  mode = next
+  keys.clear()
+  pointer = null
+  menu.hidden = footer.hidden = mode==='play'
+  pauseButton.hidden = mode!=='play'
+  playButton.textContent = mode==='paused' ? '▶ RESUME' : mode==='title' ? '▶ PLAY' : '▶ RETRY'
+}
+function resetBall() {
+  paddle = {x:480,width:100}
+  wideTime = 0
+  shield = false
+  powerups = []
+  balls = [{x:480,y:paddleY-radius,vx:0,vy:0}]
+  launchTime = 1.25
+}
+function loadStage() {
+  hitCount = 0
+  particles = []
+  bricks = []
+  levels[stage-1].forEach((pattern,j)=>{
+    const row = pattern.repeat(3).slice(0,20)
+    for (let i=0;i<row.length;i++) {
+      const kind = row[i]
+      if (kind!=='.') bricks.push({
+        x:20+i*46,y:88+j*20,hp:kind==='X' ? 2 : 1,
+        color:palette[(j+stage-1)%palette.length],power:powerColors[kind] ? kind : null
+      })
+    }
+  })
+  resetBall()
+}
+function start() {
+  if (mode==='play') return
+  if (mode!=='paused') {
+    stage = 1
+    lives = 3
+    score = 0
+    loadStage()
+  }
+  setMode('play')
+}
+function pause() {
+  if (mode==='play') setMode('paused')
+}
+playButton.onclick = start
+pauseButton.onclick = pause
+window.addEventListener('blur',pause)
+document.addEventListener('visibilitychange',()=>{ if (document.hidden) pause() })
+window.addEventListener('keydown',event=>{
+  if (event.metaKey || event.ctrlKey || event.altKey) return
+  // Let the browser activate the focused control instead of the game shortcut.
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches?.('button, a')) {
+    if (event.repeat) event.preventDefault()
+    return
+  }
+  const key = event.key.toLowerCase()
+  if (!['a','d','arrowleft','arrowright','p','escape','enter',' '].includes(key)) return
+  event.preventDefault()
+  if (event.repeat) return
+  if (key==='p' || key==='escape') {
+    if (mode==='paused') start()
+    else pause()
+  } else if (key===' ' || key==='enter') start()
+  else keys.add(key)
+})
+window.addEventListener('keyup',event=>keys.delete(event.key.toLowerCase()))
+function movePaddle(x) {
+  paddle.x = clamp(x,paddle.width/2+4,956-paddle.width/2)
+}
+canvas.onpointerdown = event=>{
+  if (mode!=='play' || pointer!==null) return
+  pointer = event.pointerId
+  canvas.setPointerCapture(pointer)
+  canvas.onpointermove(event)
+}
+canvas.onpointermove = event=>{
+  if (pointer!==event.pointerId) return
+  const bounds = canvas.getBoundingClientRect()
+  movePaddle((event.clientX-bounds.left)*960/bounds.width)
+}
+canvas.onlostpointercapture = event=>{ if (pointer===event.pointerId) pointer = null }
+function addScore(points) {
+  score += points
+  if (score>best) {
+    best = score
+    try { localStorage.setItem(scoreKey,String(best)) } catch {}
+  }
+}
+function burst(x,y,color) {
+  for (let i=0;i<10;i++) {
+    particles.push({x,y,color,vx:Math.random()*170-85,vy:Math.random()*160-80,life:.12+Math.random()*.25})
+  }
+}
+function strike(brick) {
+  brick.hp--
+  hitCount++
+  addScore(brick.hp ? 5 : 10)
+  burst(brick.x+22,brick.y+8,brick.color)
+  if (!brick.hp && brick.power) powerups.push({x:brick.x+22,y:brick.y+8,type:brick.power})
+}
+function bounce(ball,angle) {
+  const speed = Math.min(520,350+stage*12+hitCount*1.3)
+  ball.vx = speed*Math.sin(angle)
+  ball.vy = -speed*Math.cos(angle)
+}
+function collect(type) {
+  if (type==='W') {
+    wideTime = 10
+    paddle.width = 150
+    movePaddle(paddle.x)
+  } else if (type==='S') shield = true
+  else if (balls.length<3) {
+    const source = balls[0]
+    for (const angle of [-.72,.72]) {
+      if (balls.length>=3) break
+      const extra = {x:source.x,y:source.y}
+      bounce(extra,angle)
+      balls.push(extra)
+    }
+  }
+}
+function moveBall(ball,dt) {
+  const oldX = ball.x, oldY = ball.y
+  ball.x += ball.vx*dt
+  ball.y += ball.vy*dt
+  if (ball.x<radius+4 || ball.x>956-radius) {
+    ball.x = clamp(ball.x,4+radius,956-radius)
+    ball.vx *= -1
+  }
+  if (ball.y<ceiling+radius) {
+    ball.y = ceiling+radius
+    ball.vy = Math.abs(ball.vy)
+  }
+  if (ball.vy>0 && oldY<=paddleY-radius && ball.y>=paddleY-radius &&
+      Math.abs(ball.x-paddle.x)<=paddle.width/2+radius) {
+    ball.y = paddleY-radius
+    const offset = clamp((ball.x-paddle.x)/(paddle.width/2),-1,1)
+    bounce(ball,offset*1.13)
+  }
+  if (shield && ball.y>=503-radius && ball.vy>0) {
+    shield = false
+    ball.y = 503-radius
+    ball.vy *= -1
+    burst(ball.x,503,gold)
+  }
+  for (const b of bricks) {
+    if (!b.hp || ball.x<b.x-radius || ball.x>b.x+44+radius ||
+        ball.y<b.y-radius || ball.y>b.y+17+radius) continue
+    // Resolve the face crossed this step, including a corner approached diagonally.
+    const edgeX = ball.vx>0 ? b.x-radius : b.x+44+radius
+    const edgeY = ball.vy>0 ? b.y-radius : b.y+17+radius
+    const tx = ball.vx ? (edgeX-oldX)/ball.vx : -Infinity
+    const ty = ball.vy ? (edgeY-oldY)/ball.vy : -Infinity
+    if (tx>ty) {
+      ball.x = edgeX
+      ball.vx *= -1
+    } else {
+      ball.y = edgeY
+      ball.vy *= -1
+    }
+    strike(b)
+    break
+  }
+}
+function update(dt) {
+  const right = keys.has('arrowright') || keys.has('d')
+  const left = keys.has('arrowleft') || keys.has('a')
+  movePaddle(paddle.x+(Number(right)-Number(left))*520*dt)
+  if (launchTime>0) {
+    balls[0].x = paddle.x
+    launchTime -= dt
+    if (launchTime<=0) bounce(balls[0],paddle.x>480 ? -.43 : .43)
+    return
+  }
+  if (wideTime>0) {
+    wideTime -= dt
+    if (wideTime<=0) paddle.width = 100
+  }
+  for (const ball of balls) moveBall(ball,dt)
+  bricks = bricks.filter(b=>b.hp)
+  if (!bricks.length) {
+    addScore(100)
+    if (stage===levels.length) setMode('won')
+    else {
+      stage++
+      loadStage()
+    }
+    return
+  }
+  balls = balls.filter(ball=>ball.y<540+radius)
+  if (!balls.length) {
+    lives--
+    if (!lives) setMode('over')
+    else resetBall()
+    return
+  }
+  for (const power of powerups) {
+    power.y += 118*dt
+    if (power.y>=paddleY-9 && power.y<=paddleY+10 && Math.abs(power.x-paddle.x)<paddle.width/2+10) {
+      collect(power.type)
+      power.y = 560
+    }
+  }
+  powerups = powerups.filter(power=>power.y<550)
+  for (const p of particles) {
+    p.x += p.vx*dt
+    p.y += p.vy*dt
+    p.life -= dt
+  }
+  particles = particles.filter(p=>p.life>0)
+}
+function rect(x,y,w,h,color) {
+  ctx.fillStyle = color
+  ctx.fillRect(Math.round(x),Math.round(y),w,h)
+}
+function label(value,x,y,size,color=white,align='center') {
+  ctx.fillStyle = color
+  ctx.textAlign = align
+  ctx.font = 'bold '+size+'px monospace'
+  ctx.fillText(value,x,y)
+}
+function block(x,y,w,h,color) {
+  rect(x,y,w,h,color)
+  rect(x,y,w,2,'#ffffff70')
+  rect(x,y,2,h-3,'#ffffff2d')
+  rect(x,y+h-3,w,3,'#160f443d')
+  rect(x+w-2,y+2,2,h-5,'#160f4433')
+}
+function drawBall(x,y,r) {
+  ctx.shadowBlur = 9
+  ctx.shadowColor = '#ffee92'
+  rect(x-r,y-r+2,r*2,2*r-4,white)
+  rect(x-r+2,y-r,r*2-4,r*2,white)
+  ctx.shadowBlur = 0
+}
+function drawPaddle(x,y,width) {
+  block(x-width/2,y,width,11,aqua)
+  rect(x-width/2+3,y+2,6,6,white)
+  rect(x+width/2-9,y+2,6,6,white)
+  rect(x-10,y+3,20,4,'#167a96')
+}
+const letters = {
+  B:[30,17,17,30,17,17,30], R:[30,17,17,30,20,18,17], I:[31,4,4,4,4,4,31],
+  C:[15,16,16,16,16,16,15], K:[17,18,20,24,20,18,17], L:[16,16,16,16,16,16,31],
+  T:[31,4,4,4,4,4,4], Z:[31,1,2,4,8,16,31]
+}
+function logo(word,y,color) {
+  const scale = 9
+  const x = (960-(word.length*6-1)*scale)/2
+  for (const depth of [7,4,0]) {
+    for (let i=0;i<word.length;i++) {
+      for (let row=0;row<7;row++) {
+        const fill = depth===7 ? '#512066' : depth===4 ? '#c43969' : row<2 ? white : color
+        for (let col=0;col<5;col++) {
+          if (letters[word[i]][row] & (16>>col)) {
+            rect(x+(i*6+col)*scale+6-row,y+row*scale+depth,scale,scale,fill)
+          }
+        }
+      }
+    }
+  }
+}
+const background = ctx.createLinearGradient(0,0,0,540)
+background.addColorStop(0,'#0b0d27')
+background.addColorStop(.65,'#291849')
+background.addColorStop(1,'#100e26')
+function title() {
+  label('HIGH SCORE   '+digits(best),480,34,13,lavender)
+  logo('BRICK',61,gold)
+  logo('BLITZ',137,pink)
+  for (let j=0;j<3;j++) {
+    for (let i=0;i<7;i++) {
+      if (j===2 && i===4) continue
+      block(330+i*44,232+j*20,40,17,palette[j*2])
+    }
+  }
+  const distance = Math.abs(Math.sin(clock*2.3))*34
+  for (let i=0;i<7;i++) {
+    rect(522-distance-i*5,289+distance+i*5,7,7,i<3 ? '#ffa556' : '#bc426a')
+  }
+  drawBall(526-distance,293+distance,7)
+  drawPaddle(480,334,120)
+}
+function board() {
+  label('SCORE',14,22,11,lavender,'left')
+  label(digits(score),14,45,20,white,'left')
+  label('STAGE',480,22,11,lavender)
+  label(stage+' / '+levels.length,480,45,16,gold)
+  label('LIVES',790,22,11,lavender)
+  for (let i=0;i<lives;i++) drawBall(800+i*18,39,5)
+  rect(4,ceiling-2,952,2,'#5d548f')
+  rect(2,ceiling,2,452,'#5d548f')
+  rect(956,ceiling,2,452,'#5d548f')
+  for (const b of bricks) {
+    block(b.x,b.y,44,17,b.hp===2 ? '#908dbb' : b.color)
+    if (b.hp===2) {
+      rect(b.x+7,b.y+6,4,4,white)
+      rect(b.x+33,b.y+6,4,4,white)
+    }
+  }
+  for (const p of particles) rect(p.x,p.y,3,3,p.color)
+  for (const power of powerups) {
+    block(power.x-10,power.y-9,20,18,powerColors[power.type])
+    label(power.type,power.x,power.y+5,13,dark)
+  }
+  if (shield) rect(4,503,952,3,gold)
+  drawPaddle(paddle.x,paddleY,paddle.width)
+  if (wideTime>0) rect(paddle.x-paddle.width/2,481,Math.round(paddle.width*wideTime/10),2,aqua)
+  for (const ball of balls) drawBall(ball.x,ball.y,radius)
+  if (launchTime>0) label('GET READY',480,340,18,gold)
+  label('W  WIDE     M  MULTI     S  SHIELD',480,527,11,lavender)
+}
+function render() {
+  rect(0,0,960,540,background)
+  if (mode==='title') title()
+  else if (mode==='play') board()
+  else {
+    label(mode==='paused' ? 'PAUSED' : mode==='won' ? 'ALL CLEAR!' : 'GAME OVER',480,154,32,mode==='over' ? pink : gold)
+    label('SCORE   '+digits(score),480,214,20)
+    label('BEST    '+digits(best),480,252,20,aqua)
+    label('STAGE '+stage+' / '+levels.length,480,300,14,lavender)
+  }
+}
+let last = performance.now()
+function frame(now) {
+  let dt = clamp((now-last)/1000,0,.1)
+  last = now
+  if (mode==='title') clock += dt
+  while (mode==='play' && dt>0) {
+    const step = Math.min(dt,1/240)
+    update(step)
+    dt -= step
+  }
+  render()
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+</script>
+</body>
+</html>
